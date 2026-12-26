@@ -1192,6 +1192,76 @@ jj_test("jj commit scope and commit picker review one commit", function()
   if not ok then error(err, 0) end
 end)
 
+jj_test("jj turn scope and :ReviewrTurn use private baselines", function()
+  in_jj_repo({ colocate = false }, function(dir)
+    require("reviewr.scope").clear()
+    local ref, sha = require("reviewr.turn").mark_turn({})
+    assert(ref and sha, ":ReviewrTurn marks a baseline without an open review")
+    assert(reviewr.open({}))
+    write(dir .. "/g.lua", { "one", "TWO", "three", "after" })
+    assert(reviewr.set_scope("turn"))
+    eq(panel_lines(), { "▶ M  g.lua  +1 -1" })
+    eq(lines(ui.panes().left_buf), { "one", "TWO", "three", "four" })
+    eq(lines(ui.panes().right_buf), { "one", "TWO", "three", "after" })
+    vim.cmd("ReviewrTurn")
+    write(dir .. "/f.txt", { "a", "B2", "c", "d", "new", "later" })
+    assert(reviewr.set_scope("turn"))
+    eq(panel_lines(), { "▶ M  f.txt  +1 -0" })
+  end)
+end)
+
+jj_test("jj turn baselines of removed workspaces and closed terminals are pruned", function()
+  local dir = new_jj_repo(false)
+  local prev = vim.fn.getcwd()
+  local wt_root
+  reviewr.close()
+  vim.cmd("cd " .. dir)
+  local ok, err = pcall(function()
+    jj_in(dir, { "workspace", "add", vim.fn.resolve(vim.fn.tempname()) })
+    local roots = vim.split(vim.trim(jj_in(dir, { "workspace", "list", "-T", 'root ++ "\\n"' })),
+      "\n", { trimempty = true })
+    for _, r in ipairs(roots) do
+      if r ~= dir then wt_root = r end
+    end
+    assert(wt_root, "temporary workspace created")
+    local head = vim.trim(jj_in(dir, { "log", "--no-graph", "-r", "@", "-T", "commit_id" }))
+    local git_dir = dir .. "/.jj/repo/store/git"
+    local function ref(r, name) return "refs/reviewr/" .. r:gsub("[^%w%._-]", "_") .. "/" .. name end
+    local function setref(r)
+      sh("git --git-dir " .. vim.fn.shellescape(git_dir) .. " update-ref "
+        .. vim.fn.shellescape(r) .. " " .. head)
+    end
+    for _, r in ipairs({ ref(dir, "turn"), ref(dir, "turn-block_live"), ref(dir, "turn-block_gone"),
+      ref(wt_root, "turn"), ref("/no/such/worktree", "turn") }) do
+      setref(r)
+    end
+    local turn = require("reviewr.turn")
+    turn.prune(dir, { ["block:live"] = true })
+    local function refs()
+      local out = vim.trim(sh("git --git-dir " .. vim.fn.shellescape(git_dir)
+        .. " for-each-ref '--format=%(refname)' refs/reviewr"))
+      local set = {}
+      for _, l in ipairs(vim.split(out, "\n", { trimempty = true })) do set[l] = true end
+      return set
+    end
+    local left = refs()
+    for _, r in ipairs({ ref(dir, "turn"), ref(dir, "turn-block_live"), ref(wt_root, "turn") }) do
+      assert(left[r], r .. " kept")
+    end
+    for _, r in ipairs({ ref(dir, "turn-block_gone"), ref("/no/such/worktree", "turn") }) do
+      assert(not left[r], r .. " pruned")
+    end
+    turn.prune(dir, nil)
+    assert(refs()[ref(dir, "turn-block_live")], "paired kept when terminals are unknown")
+    jj_in(dir, { "workspace", "forget", vim.fn.fnamemodify(wt_root, ":t") })
+  end)
+  reviewr.close()
+  vim.cmd("cd " .. prev)
+  if wt_root then vim.fn.delete(wt_root, "rf") end
+  vim.fn.delete(dir, "rf")
+  if not ok then error(err, 0) end
+end)
+
 test("config rejects an unknown vcs", function()
   assert(not pcall(require("reviewr.config").merge, { vcs = "svn" }))
   assert(pcall(require("reviewr.config").merge, { vcs = "git" }))
