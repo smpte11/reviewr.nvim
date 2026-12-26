@@ -8,17 +8,32 @@ them.
 ## Settled decisions
 
 **What a review shows**
-- Diffs cover git-tracked files only: commits, edits to tracked files, and new
-  files once `git add`ed. Untracked files never appear.
+- Diffs cover tracked files: in git, commits, edits to tracked files, and new
+  files once `git add`ed (untracked files never appear); in jj, the working
+  copy `@` holds every non-ignored file, new files included.
 - Working-tree diffs compare against a snapshot built in a temporary copy of the
-  index with `git add -u`. Never touch the real index, worktree or user refs;
-  the plugin's only git writes are private `refs/reviewr/*` refs.
+  index with `git add -u` (in jj, `@` is itself the snapshot). Never touch the
+  real index, worktree or user refs; the plugin's only git writes are private
+  `refs/reviewr/*` refs, stored in jj's git backend store in a jj repo.
 - `branch` = the working tree (commits and uncommitted tracked edits) against
-  its merge base with the default branch (`origin/HEAD`, else main/master) or
-  the base picked with `gb`. Two refs (`:ReviewrOpen a b`) compare commits only.
+  its merge base with the default branch (`origin/HEAD`, else main/master in
+  git; `trunk()` when past root, else the main/master bookmark in jj) or the
+  base picked with `gb`. Two refs (`:ReviewrOpen a b`) compare commits only.
+  In jj the merge base is `fork_point`.
 - `commit` shows one commit against its parent (empty tree for a root commit).
+- `staged` is git only; in jj it warns that there is no staging area and the
+  review stays as it was.
+- A jj merge working copy (`@` with several parents) has no single `@-`, so
+  uncommitted views refuse it and point at the branch or commit view.
 - With nothing to review the tab still opens, says so, and keeps its keys;
-  outside a git repository it doesn't open.
+  outside a git repository or jj workspace it doesn't open.
+- `reviewr.vcs` selects a backend object per repo: `reviewr.git` over the
+  worktree or a git store, or `reviewr.jj` when the root has `.jj` (colocated
+  or not; `vcs = "git"` overrides). `reviewr.jj` resolves jj revsets, parents,
+  default branch and bookmarks with jj, then reuses the git backend against
+  jj's git backend store for diffs, file reads, recent commits and private
+  refs. Turn baselines pin a jj commit id; pruning follows `jj workspace list`.
+  Rex and tmux find a jj workspace root with `jj root`.
 - A comment records what its side showed (`working tree`, `index` or a commit
   id) and shows only in views of that content.
 - The agent gets plain text: "Code review comments from my editor:", numbered
@@ -75,6 +90,8 @@ them.
 
 - Test: `nvim --headless -u NONE -l tests/run.lua`. Add a spec with each
   behaviour change: spec behaviour and crash classes, not implementation details.
+  The specs isolate git and jj config, and jj specs skip when `jj` is not on
+  `PATH`; run them locally with jj installed.
 - Also check UI changes live in Rex under the maintainer's full config: some
   failures only show there (closing a tab of diff windows whose buffers wipe
   segfaulted Neovim 0.12; hence `diffoff!` before `tabclose`). Use a separate

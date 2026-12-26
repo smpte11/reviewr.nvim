@@ -1,6 +1,6 @@
 # reviewr.nvim
 
-A multiplexer-agnostic Neovim plugin that brings [herdr-reviewr](https://github.com/persiyanov/herdr-reviewr)-style code review to Neovim: open a diff of two branches, comment on lines or ranges, and send the whole review to a running coding agent (Claude Code, Codex, OpenCode, Aider, …), entirely from inside Neovim.
+A multiplexer-agnostic Neovim plugin that brings [herdr-reviewr](https://github.com/persiyanov/herdr-reviewr)-style code review to Neovim: open a diff of two branches or jj revisions, comment on lines or ranges, and send the whole review to a running coding agent (Claude Code, Codex, OpenCode, Aider, …), entirely from inside Neovim.
 
 ![cmd+r in Claude Code's terminal opens a review of the branch beside it, paired with that agent. `f` moves to auth.lua, `c` on line 23 opens the comment box, `:w` saves the comment, `s` pastes the review into Claude's input (the line, the comment, and a request to act on it), and Enter submits it; Claude starts on the comment.](assets/demo.gif)
 
@@ -18,12 +18,13 @@ A multiplexer-agnostic Neovim plugin that brings [herdr-reviewr](https://github.
 
 - A review tab of its own: side-by-side native Vim diff (`]c`/`[c`, folds) over a **changed-files panel** along the bottom that shows each file's added and deleted lines, like an octo.nvim review
 - Scopes: uncommitted, staged, branch (everything on the branch, committed or not, against its merge base with the default branch), and **turn**: what changed since the last turn baseline
-- Diffs cover files git tracks: commits, edits to tracked files, and new files once `git add`ed; untracked files are left out
+- Works natively with **git** and **jujutsu**: in jj workspaces (colocated or not) it reviews `@` against `@-`, takes jj revsets and bookmarks as refs, uses `fork_point` for merge bases, and follows `trunk()` or the `main`/`master` bookmark as the default branch. `staged` is git only: jj has no staging area, and the plugin says so. A jj merge working copy has several parents, so the uncommitted view asks for the branch or commit view instead
+- Diffs cover tracked files: in git, commits, edits to tracked files, and new files once `git add`ed; untracked files are left out. In jj, every non-ignored file in the working copy is tracked, new files included
 - Line comments on a line or range, anchored by identity (file, side, start, end), never row index; each records the content its side showed (a commit, the index or the working tree) and shows only in views of that content
 - In-memory comment store by design (ephemeral; close drops them, and asks first while any is unsent)
 - All-or-none export: clipboard, agent send, or filesystem inbox
 - Mux-agnostic send to a running agent: Neovim `:terminal` → tmux → Rex → WezTerm → inbox → clipboard
-- Private `refs/reviewr/*` baselines only; never mutates worktree/index/branches. Baselines of removed worktrees, and in Rex of closed terminals, are pruned when a review opens
+- Private `refs/reviewr/*` baselines only; never mutates worktree/index/branches. In jj they live in the repository's git backend store. Baselines of removed worktrees or jj workspaces, and in Rex of closed terminals, are pruned when a review opens
 - Configurable keymaps, events (`User Reviewr…`), leveled logging
 - Runs from the shell: `nvim -d …` or `:ReviewrOpen`
 
@@ -31,6 +32,7 @@ A multiplexer-agnostic Neovim plugin that brings [herdr-reviewr](https://github.
 
 - Neovim ≥ 0.10
 - git
+- jj for jujutsu workspaces (tested with 0.47; its default git backend is used)
 
 ## Install
 
@@ -52,7 +54,7 @@ By hand, with lazy.nvim:
 
 With nothing to review, the review still opens and says so (`changed files (0)`); it fills in on `r`, a view key, or when a watched agent finishes a turn.
 
-Pressed in an agent's terminal, cmd+r opens a review **paired with that agent**: `s` sends to it without asking (`S` still offers the picker), the review follows only that agent's turns, and its turn baseline is its own. Run several agents, each with its own review beside it; with one git worktree per agent, each review's turn view shows exactly its agent's last turn. Agents sharing one working copy see each other's edits in their turn views, since git can't tell who wrote what. Pressed in any other terminal, cmd+r keeps one unpaired review per repository. `setup({ key = "...", command = "ReviewrOpen" })` changes the key or what is reviewed.
+Pressed in an agent's terminal, cmd+r opens a review **paired with that agent**: `s` sends to it without asking (`S` still offers the picker), the review follows only that agent's turns, and its turn baseline is its own. Run several agents, each with its own review beside it; with one git worktree or jj workspace per agent, each review's turn view shows exactly its agent's last turn. Agents sharing one working copy see each other's edits in their turn views, since git can't tell who wrote what. Pressed in any other terminal, cmd+r keeps one unpaired review per repository. `setup({ key = "...", command = "ReviewrOpen" })` changes the key or what is reviewed.
 
 ### Share Neovim's managed copy with Rex
 
@@ -120,16 +122,17 @@ nvim -d <(git show HEAD:file.txt) <(git show feature:file.txt)
 
 # integrated review session
 nvim -c 'cd /path/repo' -c 'ReviewrOpen HEAD feature'
+nvim -c 'cd /path/jj-repo' -c 'ReviewrOpen main feature'
 ```
 
 ## Commands
 
 | Command | Description |
 |---|---|
-| `:ReviewrOpen [base] [head] [label]` | open a review; no args reviews uncommitted changes, `{base}` alone reviews the working tree against its merge base with base, `{base} {head}` diffs the commits of head against its merge base with base |
-| `:ReviewrScope {scope}` | switch scope: `uncommitted`, `staged`, `branch` (the working tree against its merge base with the default branch, or the base picked with `gb`), `turn`, `commit {sha}` |
+| `:ReviewrOpen [base] [head] [label]` | open a review; no args reviews uncommitted changes, `{base}` alone reviews the working tree against its merge base with base, `{base} {head}` diffs the commits of head against its merge base with base. Refs are git refs, or jj revsets and bookmarks in a jj workspace |
+| `:ReviewrScope {scope}` | switch scope: `uncommitted`, `staged` (git only), `branch` (the working tree against its merge base with the default branch, or the base picked with `gb`), `turn`, `commit {sha}` |
 | `:[range]ReviewrComment {text}` | comment on the current line or range |
-| `:ReviewrTurn` | snapshot the working tree as the turn baseline |
+| `:ReviewrTurn` | snapshot the working tree as the turn baseline (in jj, pin the working copy commit `@` in a private `refs/reviewr/` ref) |
 | `:ReviewrExport {clipboard\|send\|inbox}` | export all comments (all-or-none) |
 | `:ReviewrClear` | clear comments |
 
@@ -152,7 +155,7 @@ The bar above the change pane always shows the next step. `?` lists every key.
 | `r` | reread the changes from git and the working tree |
 | `u` `b` `t` | view: uncommitted / branch / last turn |
 | `gc` | pick a commit and review just that commit |
-| `gb` | pick the base branch for the branch view |
+| `gb` | pick the base branch (or jj bookmark) for the branch view |
 | `?` | all keys |
 | `q` | close. With unsent comments (new, or edited since the last send or copy) it asks once: Enter closes, Right then Enter or Esc keeps reviewing. A review cmd+r opened closes its pane too |
 
@@ -210,6 +213,7 @@ require("reviewr").setup({
   log_level = "info",
   send_mode = "queue",         -- queue | submit
   private_ref_prefix = "refs/reviewr",
+  vcs = "auto",                -- auto (jj when .jj exists) | git | jj
   keymaps = true,              -- false, or a table such as { send = "S" }
   files_panel_height = 10,     -- rows of the changed-files panel
   adapters = { "neovim-terminal", "tmux", "rex", "wezterm", "filesystem-inbox" },
@@ -222,6 +226,8 @@ require("reviewr").setup({
 ```sh
 nvim --headless -u NONE -l tests/run.lua
 ```
+
+The jj specs run when `jj` is on `PATH` and are skipped otherwise.
 
 ## License
 

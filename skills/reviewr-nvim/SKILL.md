@@ -29,7 +29,7 @@ nvim --headless -c 'lua io.stdout:write(tostring(pcall(require, "reviewr")) .. "
 | `feature` against `main` | `ReviewrOpen main feature` |
 | uncommitted changes | `ReviewrOpen` |
 | one commit | `ReviewrScope commit <sha>` |
-| what is staged | `ReviewrScope staged` |
+| what is staged (git only; jj has no staging area) | `ReviewrScope staged` |
 | what you (or another agent) changed in your last turn | `ReviewrScope turn` |
 
 In Rex the plugin watches the agents it can see: when one starts working, it
@@ -39,11 +39,12 @@ review shows exactly your changes; suggest it rather than a branch diff.
 
 `ReviewrOpen {base} {head}` diffs `head` against its merge base with `base`, the
 way a pull request does, so commits that landed on `base` later don't show.
-Working-tree reviews (no head ref: `branch`, `uncommitted`, `turn`, `ReviewrOpen main`) include uncommitted edits to tracked files and new files once they are `git add`ed (untracked files never appear); a review with two refs compares commits only.
+Working-tree reviews (no head ref: `branch`, `uncommitted`, `turn`, `ReviewrOpen main`) include uncommitted edits to tracked files and new files once they are `git add`ed in git (untracked files never appear). In a jj workspace, working-tree views compare `@` with `@-` and include every non-ignored file; refs are jj revsets and bookmarks, `staged` is unavailable (jj has no staging area), and the default base is `trunk()` else the `main` or `master` bookmark. A review with two refs compares commits only.
 Resolve the user's words to real refs first (`git branch -a`,
-`git rev-parse --verify <ref>`), and ask when a name matches nothing or several
-things. A review that says "No changes to review" with `changed files (0)`
-means the pair has no diff; say so rather than retrying.
+`git rev-parse --verify <ref>`, or in jj `jj bookmark list` and `jj log`), and
+ask when a name matches nothing or several things. A review that says "No
+changes to review" with `changed files (0)` means the pair has no diff; say so
+rather than retrying.
 
 ## Open it beside you
 

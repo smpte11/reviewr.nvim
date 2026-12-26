@@ -6,7 +6,8 @@ editing a config the user keeps under version control in a way they might not
 expect, and never overwrite an existing file; add to it.
 
 Repository: https://github.com/paul-enz/reviewr.nvim. Requirements: Neovim 0.10
-or later, and git.
+or later, git, and jj for jujutsu workspaces (tested with 0.47; its default git
+backend is used).
 
 ## 1. Add the plugin to Neovim
 
@@ -109,5 +110,6 @@ terminal; ask instead.
 ## 5. Verify
 
 From the plugin directory: `nvim --headless -u NONE -l tests/run.lua` ends with
-`0 failed`. Then open a review the way the skill describes, on any repository
-with changes, and confirm the pane shows `changed files (N)`.
+`0 failed`. Then open a review the way the skill describes, on any git
+repository or jj workspace with changes, and confirm the pane shows
+`changed files (N)`.
