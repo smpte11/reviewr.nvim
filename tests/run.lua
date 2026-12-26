@@ -855,7 +855,7 @@ test("an edit in the same second as the commit, at the same size, still shows", 
     write(other .. "/a.txt", { "ONE" })
   until os.time() == second
   vim.wait(1100)
-  local tree = require("reviewr.git").snapshot(other)
+  local tree = require("reviewr.vcs").backend(other):snapshot()
   eq(vim.trim(g("diff --name-only HEAD " .. tree)), "a.txt")
   vim.fn.delete(other, "rf")
 end)

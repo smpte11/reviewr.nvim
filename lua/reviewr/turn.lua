@@ -1,5 +1,5 @@
 local config = require("reviewr.config")
-local git = require("reviewr.git")
+local vcs = require("reviewr.vcs")
 local log = require("reviewr.log")
 local scope_mod = require("reviewr.scope")
 
@@ -22,16 +22,13 @@ end
 -- touching the worktree, index or refs.
 function M.current_sha(repo)
   repo = repo or (scope_mod.repo() or vim.fn.getcwd())
-  local tree = git.snapshot(repo)
-  if not tree then return nil end
-  local r = git.run_sync({ "commit-tree", tree, "-p", "HEAD", "-m", "reviewr turn" }, { cwd = repo })
-  if r.code ~= 0 then return nil end
-  return r.stdout[1]
+  return vcs.backend(repo):current_sha()
 end
 
 function M.last_turn_sha(repo, scope)
+  repo = repo or (scope_mod.repo() or vim.fn.getcwd())
   local ref = M.ref_name(repo, scope)
-  local sha = git.rev_parse(ref, repo or (scope_mod.repo() or vim.fn.getcwd()))
+  local sha = vcs.backend(repo):ref_get(ref)
   return sha, ref
 end
 
@@ -39,25 +36,22 @@ end
 -- and, given the terminals still open (live_blocks: block id -> true), those
 -- paired with a terminal that has closed. Only private refs are touched.
 function M.prune(repo, live_blocks)
+  local b = vcs.backend(repo)
+  local roots = b:workspace_roots()
+  if not roots then return end
   local prefix = config.get().private_ref_prefix
-  local wt = git.run_sync({ "worktree", "list", "--porcelain" }, { cwd = repo })
-  if not wt.ok then return end
   local repos = { [slug(repo)] = true }
-  for _, l in ipairs(wt.stdout) do
-    local path = l:match("^worktree (.+)$")
-    if path then repos[slug(path)] = true end
-  end
+  for _, path in ipairs(roots) do repos[slug(path)] = true end
   local blocks
   if live_blocks then
     blocks = {}
     for id in pairs(live_blocks) do blocks[slug(id)] = true end
   end
-  local refs = git.run_sync({ "for-each-ref", "--format=%(refname)", prefix }, { cwd = repo })
-  for _, ref in ipairs(refs.stdout) do
+  for _, ref in ipairs(b:ref_list(prefix)) do
     local r, name = ref:sub(#prefix + 2):match("^([^/]+)/(.+)$")
     local block = name and name:match("^turn%-(.+)$")
     if r and (not repos[r] or (blocks and block and not blocks[block])) then
-      git.run_sync({ "update-ref", "-d", ref }, { cwd = repo })
+      b:ref_delete(ref)
       log.info("turn: pruned " .. ref)
     end
   end
@@ -65,7 +59,7 @@ end
 
 function M.mark_turn(opts)
   opts = opts or {}
-  local repo = opts.repo or scope_mod.repo() or git.git_root(vim.fn.getcwd()) or vim.fn.getcwd()
+  local repo = opts.repo or scope_mod.repo() or vcs.root(vim.fn.getcwd()) or vim.fn.getcwd()
   local scope = opts.scope or scope_mod.get()
   local sha = opts.sha or M.current_sha(repo)
   if not sha then
@@ -73,7 +67,7 @@ function M.mark_turn(opts)
     return nil, "no-sha"
   end
   local ref = M.ref_name(repo, scope)
-  local r = git.update_ref(ref, sha, repo)
+  local r = vcs.backend(repo):ref_set(ref, sha)
   if r.code ~= 0 then
     log.error("turn: update-ref failed " .. table.concat(r.stderr, " "))
     return nil, "update-ref-failed"

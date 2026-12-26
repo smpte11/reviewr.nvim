@@ -4,16 +4,15 @@ local log = require("reviewr.log")
 local store = require("reviewr.store")
 local state = require("reviewr.state")
 local scope_mod = require("reviewr.scope")
-local git = require("reviewr.git")
+local vcs = require("reviewr.vcs")
 local turn = require("reviewr.turn")
 
 local M = {}
 local setup_done = false
 
 local SCOPES = { "uncommitted", "staged", "branch", "turn", "commit" }
-local EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
--- the base branch picked with gb; nil means the default branch
-local chosen_base
+-- the base branch picked with gb, per repository
+local chosen_base = {}
 
 -- open: mark the turn baseline whenever a review opens; agent: when a
 -- watched agent starts working; auto: agent inside Rex, else open
@@ -72,7 +71,7 @@ M._on_agent = on_agent
 M.paired = paired
 
 local function root()
-  return git.git_root(vim.fn.getcwd()) or vim.fn.getcwd()
+  return vcs.root(vim.fn.getcwd()) or vim.fn.getcwd()
 end
 
 function M.setup(opts)
@@ -115,11 +114,11 @@ end
 
 -- A file's lines at ref: nil reads the working tree, ":" the index.
 local function read_lines(repo, ref, path)
-  if ref ~= nil then return git.show((ref == ":" and ":" or (ref .. ":")) .. path, repo) or {} end
+  if ref ~= nil then return vcs.backend(repo):read_file(ref, path) end
   local full = repo .. "/" .. path
   local f = vim.fn.filereadable(full) == 1 and io.open(full, "rb")
   if not f then return {} end
-  local lines = git.lines(f:read("*a"))
+  local lines = vcs.lines(f:read("*a"))
   f:close()
   return lines
 end
@@ -140,87 +139,36 @@ local function buf_from_ref(repo, ref, path, side, source)
   return buf
 end
 
--- Against the working tree, the diff is against a snapshot of its tracked
--- files, so staged new files count and untracked ones don't. Read
--- NUL-separated, so paths come back unquoted; a rename or copy carries its old
--- path, which the left pane reads. Each file also carries its added and
--- deleted line counts (none for a binary file).
-local function changed_files(repo, base_ref, head_ref)
-  local range
-  if head_ref == ":" then
-    range = { "--cached", base_ref }
-  elseif head_ref then
-    range = { base_ref, head_ref }
-  else
-    range = { base_ref, git.snapshot(repo) }
-  end
-  local function diff(format)
-    local args = { "diff", format, "-z" }
-    vim.list_extend(args, range)
-    return vim.split(git.run_sync(args, { cwd = repo }).raw_stdout, "\0", { plain = true })
-  end
-  local counts, n = {}, 1
-  local stats = diff("--numstat")
-  while stats[n] and stats[n] ~= "" do
-    local added, deleted, path = stats[n]:match("^(%S+)\t(%S+)\t(.*)$")
-    if not added then break end
-    if path == "" then
-      path, n = stats[n + 2], n + 3
-    else
-      n = n + 1
-    end
-    if path then counts[path] = { tonumber(added), tonumber(deleted) } end
-  end
-  local fields = diff("--name-status")
-  local files, i = {}, 1
-  while fields[i] and fields[i] ~= "" and fields[i + 1] do
-    local status = fields[i]:sub(1, 1)
-    if status == "R" or status == "C" then
-      if not fields[i + 2] then break end
-      table.insert(files, { status = status, path = fields[i + 2], old = fields[i + 1] })
-      i = i + 3
-    else
-      table.insert(files, { status = status, path = fields[i + 1] })
-      i = i + 2
-    end
-  end
-  for _, f in ipairs(files) do
-    local c = counts[f.path] or {}
-    f.added, f.deleted = c[1], c[2]
-  end
-  return files
-end
-
-local function default_branch(repo)
-  local r = git.run_sync({ "rev-parse", "--abbrev-ref", "origin/HEAD" }, { cwd = repo })
-  if r.ok and r.stdout[1] and r.stdout[1] ~= "origin/HEAD" then return r.stdout[1] end
-  for _, b in ipairs({ "main", "master" }) do
-    if git.rev_parse(b, repo) then return b end
-  end
-  return nil
-end
-
 -- The (base, head) pair a scope compares, and how the bar names it.
 local function scope_refs(repo, name, opts)
   opts = opts or {}
-  if name == "uncommitted" then return "HEAD", nil end
-  if name == "staged" then return "HEAD", ":" end
+  local b = vcs.backend(repo)
+  if name == "uncommitted" then
+    local base, err = b:working_parent()
+    if not base then return nil, nil, err end
+    return base, nil
+  end
+  if name == "staged" then
+    local base, head = b:staged_refs()
+    if not base then return nil, nil, head end
+    return base, head
+  end
   if name == "turn" then
     local sha = turn.last_turn_sha(repo, turn_scope())
     if not sha then return nil, nil, "no turn marked yet; run :ReviewrTurn" end
     return sha, nil, nil, "last turn"
   end
   if name == "branch" then
-    local base = chosen_base or default_branch(repo)
+    local base = chosen_base[repo] or b:default_branch()
     if not base then return nil, nil, "no default branch found" end
-    local mb = git.run_sync({ "merge-base", base, "HEAD" }, { cwd = repo })
-    if not (mb.ok and mb.stdout[1]) then return nil, nil, "no merge base with " .. base end
-    return mb.stdout[1], nil, nil, "branch vs " .. base
+    local mb = b:merge_base(base, b:working_head())
+    if not mb then return nil, nil, "no merge base with " .. base end
+    return mb, nil, nil, "branch vs " .. base
   end
   if name == "commit" then
-    local sha = opts.commit and git.rev_parse(opts.commit .. "^{commit}", repo)
+    local sha = opts.commit and b:resolve_commit(opts.commit)
     if not sha then return nil, nil, "no such commit: " .. tostring(opts.commit) end
-    local parent = git.rev_parse(sha .. "^", repo) or EMPTY_TREE
+    local parent = b:parent(sha) or b:empty_ref()
     return parent, sha, nil, "commit " .. sha:sub(1, 7)
   end
   return nil, nil, "unknown scope " .. tostring(name)
@@ -268,7 +216,7 @@ end
 local function content_at(repo, ref)
   if ref == nil then return "working tree" end
   if ref == ":" then return "index" end
-  return git.rev_parse(ref, repo) or ref
+  return vcs.backend(repo):rev_parse(ref) or ref
 end
 
 -- Loads the session's file list (or takes `files`, already read) and shows
@@ -276,7 +224,7 @@ end
 -- both panes where they were.
 local function load(prefer, files, keep_view)
   local s = state.get()
-  s.files = files or changed_files(s.repo, s.base_ref, s.head_ref)
+  s.files = files or vcs.backend(s.repo):changed_files(s.base_ref, s.head_ref)
   s.left_at, s.right_at = content_at(s.repo, s.base_ref), content_at(s.repo, s.head_ref)
   if #s.files == 0 then
     show_empty()
@@ -305,16 +253,16 @@ local function load(prefer, files, keep_view)
 end
 
 local function start(repo, base_ref, head_ref, scope_name, label)
+  local b = vcs.backend(repo)
   -- the left pane shows the merge base, so a moving base branch adds no noise
   if head_ref and head_ref ~= ":" then
-    local mb = git.run_sync({ "merge-base", base_ref, head_ref }, { cwd = repo })
-    if mb.ok and mb.stdout[1] then base_ref = mb.stdout[1] end
+    base_ref = b:merge_base(base_ref, head_ref) or base_ref
   end
-  if not git.git_root(repo) then
-    vim.notify("reviewr: not in a git repository", vim.log.levels.WARN)
+  if not vcs.root(repo) then
+    vim.notify("reviewr: not in a git or jj repository", vim.log.levels.WARN)
     return false
   end
-  local files = changed_files(repo, base_ref, head_ref)
+  local files = b:changed_files(base_ref, head_ref)
   local ui = require("reviewr.ui")
   local cur = vim.api.nvim_buf_get_name(0)
   local prefer = vim.startswith(cur, repo .. "/") and cur:sub(#repo + 2) or ui.panes().file
@@ -362,12 +310,20 @@ function M.open(args)
   if type(args) == "string" then args = vim.split(args, "%s+", { trimempty = true }) end
   if type(args) ~= "table" then args = {} end
   local repo = root()
-  local base_ref = args[1] or "HEAD"
+  local b = vcs.backend(repo)
+  local base_ref = args[1]
+  if not base_ref then
+    local err
+    base_ref, err = b:working_parent()
+    if not base_ref then
+      vim.notify("reviewr: " .. err, vim.log.levels.WARN)
+      return false
+    end
+  end
   local head_ref = args[2] -- nil => working tree
   if args[1] and not head_ref then
     -- everything on this branch, committed or not, against where it left base
-    local mb = git.run_sync({ "merge-base", base_ref, "HEAD" }, { cwd = repo })
-    if mb.ok and mb.stdout[1] then base_ref = mb.stdout[1] end
+    base_ref = b:merge_base(base_ref, b:working_head()) or base_ref
   end
   local scope_name = args[3] or (head_ref and "branch" or "uncommitted")
   return start(repo, base_ref, head_ref, scope_name)
@@ -389,8 +345,7 @@ end
 -- Picks one of the last 100 commits on HEAD and reviews just that commit.
 function M.pick_commit()
   local repo = (state.get() or {}).repo or root()
-  local log = git.run_sync({ "log", "-n", "100", "--format=%h%x09%s" }, { cwd = repo }).stdout or {}
-  local items = vim.tbl_filter(function(l) return l ~= "" end, log)
+  local items = vcs.backend(repo):recent_commits(100)
   require("reviewr.ui").pick(items, {
     prompt = "Review commit",
     format_item = function(l) return (l:gsub("\t", "  ")) end,
@@ -402,15 +357,12 @@ end
 -- Picks the branch the branch scope compares against, then shows it.
 function M.pick_base()
   local repo = (state.get() or {}).repo or root()
-  local refs = git.run_sync({ "for-each-ref", "--format=%(refname:short)", "refs/heads", "refs/remotes" },
-    { cwd = repo }).stdout or {}
-  local current = git.run_sync({ "branch", "--show-current" }, { cwd = repo }).stdout[1]
-  local items = vim.tbl_filter(function(r)
-    return r ~= "" and r ~= current and not r:match("/HEAD$") and r ~= "origin"
-  end, refs)
+  local b = vcs.backend(repo)
+  local current = b:current_branch()
+  local items = vim.tbl_filter(function(r) return r ~= current end, b:branches())
   require("reviewr.ui").pick(items, { prompt = "Compare the branch against" }, function(choice)
     if not choice then return end
-    chosen_base = choice
+    chosen_base[repo] = choice
     M.set_scope("branch")
   end)
 end
