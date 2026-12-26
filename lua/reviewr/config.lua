@@ -30,6 +30,9 @@ local function validate(opts)
       error("reviewr: invalid private_ref_prefix " .. tostring(opts.private_ref_prefix))
     end
   end
+  if opts.vcs and not vim.tbl_contains({ "auto", "git", "jj" }, opts.vcs) then
+    error("reviewr: invalid vcs " .. tostring(opts.vcs))
+  end
   return true
 end
 

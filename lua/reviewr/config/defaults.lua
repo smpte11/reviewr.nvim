@@ -10,7 +10,11 @@ M.defaults = {
   refresh_on_agent = true, -- reload the review when a watched agent finishes
   send_mode = "queue", -- queue|submit
   private_ref_prefix = "refs/reviewr",
+  vcs = "auto", -- auto|git|jj
   git = {
+    timeout_ms = 20000,
+  },
+  jj = {
     timeout_ms = 20000,
   },
   keymaps = true, -- false to skip, or a table of key overrides
