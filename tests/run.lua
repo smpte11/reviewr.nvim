@@ -995,10 +995,13 @@ jj_test("jj: uncommitted view refuses a merge working copy", function()
   reviewr.close()
   vim.cmd("cd " .. dir)
   local ok, err = pcall(function()
+    assert(reviewr.set_scope("branch"))
+    eq(vim.tbl_map(function(f) return f.path end, ui.files_panel().files), { "l.txt", "m.txt", "r.txt" })
     local got, reason = reviewr.set_scope("uncommitted")
     eq(got, nil)
     assert(reason and reason:find("merge", 1, true), tostring(reason))
     assert(not reviewr.open({}), "no-arg open refuses a merge working copy")
+    eq(require("reviewr.scope").get().name, "branch", "the branch view stays")
   end)
   reviewr.close()
   vim.cmd("cd " .. prev)
@@ -1095,6 +1098,47 @@ jj_test("jj :ReviewrOpen with refs compares at the fork point", function()
   reviewr.close()
   vim.cmd("cd " .. prev)
   vim.fn.delete(dir, "rf")
+  if not ok then error(err, 0) end
+end)
+
+jj_test("jj branch scope and base picker use bookmarks", function()
+  in_jj_repo({ colocate = false }, function(dir)
+    jj_in(dir, { "bookmark", "create", "feature" })
+    jj_in(dir, { "bookmark", "create", "mid", "-r", "@-" })
+    assert(reviewr.set_scope("branch"))
+    eq(require("reviewr.scope").get().label, "branch vs master")
+    eq(vim.tbl_map(function(f) return f.path end, ui.files_panel().files), { "added.md", "f.txt", "g.lua", "gone.txt" })
+    local select = ui.pick
+    local offered
+    ui.pick = function(items, _, cb)
+      offered = items
+      cb("mid")
+    end
+    reviewr.pick_base()
+    ui.pick = select
+    assert(vim.tbl_contains(offered, "master"), "lists master")
+    assert(vim.tbl_contains(offered, "mid"), "lists mid")
+    assert(not vim.tbl_contains(offered, "feature"), "the current bookmark is not offered")
+    eq(require("reviewr.scope").get().label, "branch vs mid")
+    eq(vim.tbl_map(function(f) return f.path end, ui.files_panel().files), { "added.md", "f.txt", "g.lua", "gone.txt" })
+    assert(reviewr.set_scope("uncommitted"))
+  end)
+end)
+
+jj_test("jj branch scope prefers trunk() when a remote default exists", function()
+  local bare = vim.fn.tempname() .. ".git"
+  sh("git init -q --bare -b master " .. vim.fn.shellescape(bare))
+  local ok, err = pcall(function()
+    in_jj_repo({ colocate = false }, function(dir)
+      jj_in(dir, { "git", "remote", "add", "origin", bare })
+      jj_in(dir, { "git", "push", "-b", "master" })
+      assert(reviewr.set_scope("branch"))
+      eq(require("reviewr.scope").get().label, "branch vs trunk()")
+      eq(vim.tbl_map(function(f) return f.path end, ui.files_panel().files),
+        { "added.md", "f.txt", "g.lua", "gone.txt" })
+    end)
+  end)
+  vim.fn.delete(bare, "rf")
   if not ok then error(err, 0) end
 end)
 

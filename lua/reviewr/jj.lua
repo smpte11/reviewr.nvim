@@ -118,6 +118,38 @@ function M:changed_files(base_ref, head_ref)
   return self.git:diff_files(base, head)
 end
 
+function M:default_branch()
+  local root = self:rev_parse("root()")
+  local trunk = self:rev_parse("trunk()")
+  if trunk and trunk ~= root then return "trunk()" end
+  for _, b in ipairs({ "main", "master" }) do
+    if self:rev_parse(b) then return b end
+  end
+  return nil
+end
+
+function M:branches()
+  local r = run(self.cwd, { "bookmark", "list", "--all-remotes", "-T",
+    'if(remote == "git", "", name ++ if(remote, "@" ++ remote, "") ++ "\\n")' })
+  if not r.ok then return {} end
+  local out = {}
+  for _, l in ipairs(r.stdout) do
+    local name = vim.trim(l)
+    if name ~= "" then table.insert(out, name) end
+  end
+  return out
+end
+
+function M:current_branch()
+  local r = run(self.cwd, { "log", "--no-graph", "-r", "@", "-T",
+    'local_bookmarks.map(|b| b.name()).join("\\n") ++ "\\n"' })
+  if not r.ok then return nil end
+  for _, l in ipairs(r.stdout) do
+    if l ~= "" then return l end
+  end
+  return nil
+end
+
 function M:merge_base(a, b)
   local ids = resolve_ids(self.cwd, "fork_point((" .. a .. ") | (" .. b .. "))")
   if #ids == 0 then return nil end
