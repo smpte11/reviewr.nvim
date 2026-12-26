@@ -98,6 +98,12 @@ function M:rev_parse(rev)
   return resolve(self.cwd, rev)
 end
 
+function M:resolve_commit(rev)
+  local ids = resolve_ids(self.cwd, rev)
+  if #ids ~= 1 then return nil end
+  return ids[1]
+end
+
 function M:read_file(ref, path)
   if ref == ":" or not self.git then return {} end
   local id = resolve(self.cwd, ref)
@@ -158,6 +164,22 @@ end
 
 function M:working_head()
   return "@"
+end
+
+function M:parent(sha)
+  if not self.git then return nil end
+  return self.git:parent(sha)
+end
+
+function M:empty_ref()
+  return Git.EMPTY_TREE
+end
+
+function M:recent_commits(n)
+  if not self.git then return {} end
+  local head = self:snapshot()
+  if not head then return {} end
+  return self.git:recent_commits(n, head)
 end
 
 function M:working_parent()

@@ -1142,6 +1142,56 @@ jj_test("jj branch scope prefers trunk() when a remote default exists", function
   if not ok then error(err, 0) end
 end)
 
+jj_test("jj commit scope and commit picker review one commit", function()
+  local dir = empty_jj_repo(false)
+  local prev = vim.fn.getcwd()
+  write(dir .. "/f.txt", { "a", "b", "c", "d" })
+  write(dir .. "/g.lua", { "one", "two", "three" })
+  write(dir .. "/gone.txt", { "x", "y" })
+  jj_in(dir, { "describe", "-m", "init" })
+  jj_in(dir, { "bookmark", "create", "master" })
+  jj_in(dir, { "new", "-m", "feat" })
+  write(dir .. "/f.txt", { "a", "B2", "c", "d", "new" })
+  write(dir .. "/g.lua", { "one", "TWO", "three", "four" })
+  write(dir .. "/added.md", { "brand", "new" })
+  vim.fn.delete(dir .. "/gone.txt")
+  jj_in(dir, { "bookmark", "create", "feature" })
+  jj_in(dir, { "new", "-m", "work" })
+  local feat = vim.trim(jj_in(dir, { "log", "--no-graph", "-r", "feature", "-T", "commit_id.short(7)" }))
+  reviewr.close()
+  vim.cmd("cd " .. dir)
+  local ok, err = pcall(function()
+    assert(reviewr.set_scope("commit", { commit = "feature" }))
+    eq(require("reviewr.scope").get().label, "commit " .. feat)
+    eq(panel_lines(), { "▶ A  added.md  +2 -0", "  M  f.txt  +2 -1", "  M  g.lua  +2 -1", "  D  gone.txt  +0 -2" })
+    reviewr.open_file("f.txt")
+    eq(lines(ui.panes().left_buf), { "a", "b", "c", "d" }, "left is the parent")
+    eq(lines(ui.panes().right_buf), { "a", "B2", "c", "d", "new" })
+    assert(reviewr.set_scope("commit", { commit = "master" }))
+    eq(panel_lines(), { "▶ A  f.txt  +4 -0", "  A  g.lua  +3 -0", "  A  gone.txt  +2 -0" })
+    eq(lines(ui.panes().left_buf), { "" }, "the root parent has empty files")
+    local select = ui.pick
+    local offered
+    ui.pick = function(items, _, cb)
+      offered = items
+      for _, it in ipairs(items) do
+        if vim.startswith(it, feat .. "\t") then return cb(it) end
+      end
+    end
+    reviewr.pick_commit()
+    ui.pick = select
+    for _, it in ipairs(offered) do
+      assert(not vim.startswith(it, "000000000000"), "the root commit is not offered: " .. it)
+    end
+    eq(require("reviewr.scope").get().label, "commit " .. feat)
+    eq(vim.tbl_map(function(f) return f.path end, ui.files_panel().files), { "added.md", "f.txt", "g.lua", "gone.txt" })
+  end)
+  reviewr.close()
+  vim.cmd("cd " .. prev)
+  vim.fn.delete(dir, "rf")
+  if not ok then error(err, 0) end
+end)
+
 test("config rejects an unknown vcs", function()
   assert(not pcall(require("reviewr.config").merge, { vcs = "svn" }))
   assert(pcall(require("reviewr.config").merge, { vcs = "git" }))
