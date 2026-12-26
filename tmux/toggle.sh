@@ -12,7 +12,9 @@ size=$(tmux show -gqv @reviewr-size)
 size=${size:-60%}
 
 path=$(tmux display -p -t "$pane" '#{pane_current_path}')
-repo=$(git -C "$path" rev-parse --show-toplevel 2>/dev/null || printf '%s' "$path")
+repo=$(git -C "$path" rev-parse --show-toplevel 2>/dev/null \
+  || (cd "$path" 2>/dev/null && jj root 2>/dev/null) \
+  || printf '%s' "$path")
 window=$(tmux display -p -t "$pane" '#{window_id}')
 
 # reviews are panes carrying @reviewr, the repository they review

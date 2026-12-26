@@ -41,6 +41,9 @@ local function repo_of(cwd)
   if cwd == "" then return "" end
   local out, _, code = rex.exec({ "git", "-C", cwd, "rev-parse", "--show-toplevel" })
   local top = code == 0 and out and out:match("[^\n]+")
+  if top then return top end
+  out, _, code = rex.exec({ "sh", "-c", 'cd "$1" && jj root', "sh", cwd })
+  top = code == 0 and out and out:match("[^\n]+")
   return top or cwd
 end
 

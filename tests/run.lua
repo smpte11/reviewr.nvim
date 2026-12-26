@@ -1273,6 +1273,64 @@ jj_test("jj staged scope explains there is no staging area", function()
   end)
 end)
 
+test("cmd+r in a jj workspace pairs reviews by workspace root, not subdirectory", function()
+  local jj_root = "/tmp/jj workspace"
+  local calls = {}
+  _G.rex = {
+    session_id = "session:s",
+    block_id = "block:T",
+    call = function(method, params)
+      table.insert(calls, { method = method, params = params })
+      if method == "session.list_blocks" then
+        return { blocks = { { block_id = "block:T", window_id = "w" },
+          { block_id = "block:R", label = "review", placement = "detached" } } }
+      end
+      if method == "block.method" then
+        local cwd = params.block_id == "block:T" and (jj_root .. "/sub") or jj_root
+        return { foreground = { argv0 = "fish", cwd = cwd } }
+      end
+      return {}
+    end,
+    exec = function(cmd)
+      if cmd[1] == "git" then return "", "not a git repository", 1 end
+      if cmd[1] == "sh" then return jj_root .. "\n", "", 0 end
+      return "", "", 1
+    end,
+  }
+  local mod = dofile(plugin .. "/rex/reviewr/init.lua")
+  mod.toggle({})
+  _G.rex = nil
+  local moves = vim.tbl_filter(function(c) return c.method == "session.move_block" end, calls)
+  eq(#moves, 1, "the parked review is shown again")
+  eq(moves[1].params.block_id, "block:R")
+end)
+
+jj_test("jj: tmux marks a review opened in a subdirectory with the workspace root", function()
+  if vim.fn.executable("tmux") == 0 then return end
+  local dir = empty_jj_repo(false)
+  vim.fn.mkdir(dir .. "/sub", "p")
+  local sock = "reviewr-jj-test-" .. vim.fn.getpid()
+  local function tmux(...)
+    local r = vim.system(vim.list_extend({ "tmux", "-L", sock, "-f", "/dev/null" }, { ... }), { text = true }):wait()
+    return vim.trim(r.stdout or ""), r.code
+  end
+  local ok, err = pcall(function()
+    tmux("new-session", "-d", "-s", "main", "-x", "200", "-y", "50", "-c", dir .. "/sub")
+    local socket_path = tmux("display", "-p", "#{socket_path}")
+    local env = { TMUX = socket_path .. ",0,0" }
+    tmux("set", "-g", "@reviewr-command", "sleep 600")
+    local first = tmux("display", "-p", "-t", "main", "#{pane_id}")
+    local r = vim.system({ "sh", plugin .. "/tmux/toggle.sh", first }, { env = env, text = true }):wait()
+    eq(r.code, 0, "toggle " .. (r.stderr or ""))
+    local panes = vim.split(tmux("list-panes", "-t", "main", "-F", "#{pane_id}\t#{@reviewr}"), "\n")
+    eq(#panes, 2, "opened beside")
+    eq(vim.split(panes[2], "\t")[2], dir, "marked with the jj workspace root")
+  end)
+  tmux("kill-server")
+  vim.fn.delete(dir, "rf")
+  if not ok then error(err, 0) end
+end)
+
 test("config rejects an unknown vcs", function()
   assert(not pcall(require("reviewr.config").merge, { vcs = "svn" }))
   assert(pcall(require("reviewr.config").merge, { vcs = "git" }))
