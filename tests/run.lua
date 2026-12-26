@@ -2,6 +2,11 @@
 local plugin = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h:h")
 vim.opt.rtp:prepend(plugin)
 vim.env.REX_SESSION, vim.env.TMUX, vim.env.WEZTERM_PANE, vim.env.WEZTERM_UNIX_SOCKET = nil, nil, nil, nil
+-- Keep the specs independent of the user's git and jj configuration.
+vim.env.GIT_CONFIG_GLOBAL, vim.env.GIT_CONFIG_NOSYSTEM = "/dev/null", "1"
+local jj_config = vim.fn.tempname()
+vim.fn.writefile({ "[user]", 'name = "t"', 'email = "t@t"' }, jj_config)
+vim.env.JJ_CONFIG = jj_config
 
 local reviewr = require("reviewr").setup({ adapters = { "neovim-terminal", "filesystem-inbox" } })
 local ui = require("reviewr.ui")
@@ -866,4 +871,5 @@ end)
 
 io.stdout:write(string.format("\n%d passed, %d failed\n", passed, failures))
 vim.fn.delete(repo, "rf")
+vim.fn.delete(jj_config)
 os.exit(failures == 0 and 0 or 1)
