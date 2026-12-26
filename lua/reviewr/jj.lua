@@ -182,6 +182,10 @@ function M:recent_commits(n)
   return self.git:recent_commits(n, head)
 end
 
+function M:staged_refs()
+  return nil, "jj has no staging area; use uncommitted"
+end
+
 function M:working_parent()
   local ids = resolve_ids(self.cwd, "@-")
   if #ids ~= 1 then

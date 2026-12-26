@@ -1262,6 +1262,17 @@ jj_test("jj turn baselines of removed workspaces and closed terminals are pruned
   if not ok then error(err, 0) end
 end)
 
+jj_test("jj staged scope explains there is no staging area", function()
+  in_jj_repo({ colocate = false }, function()
+    assert(reviewr.open({}))
+    local got, err = reviewr.set_scope("staged")
+    eq(got, nil)
+    assert(err and err:find("staging area", 1, true), tostring(err))
+    eq(require("reviewr.scope").get().name, "uncommitted")
+    eq(vim.tbl_map(function(f) return f.path end, ui.files_panel().files), { "added.md", "f.txt", "g.lua", "gone.txt" })
+  end)
+end)
+
 test("config rejects an unknown vcs", function()
   assert(not pcall(require("reviewr.config").merge, { vcs = "svn" }))
   assert(pcall(require("reviewr.config").merge, { vcs = "git" }))
