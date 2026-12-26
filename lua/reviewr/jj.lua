@@ -118,6 +118,16 @@ function M:changed_files(base_ref, head_ref)
   return self.git:diff_files(base, head)
 end
 
+function M:merge_base(a, b)
+  local ids = resolve_ids(self.cwd, "fork_point((" .. a .. ") | (" .. b .. "))")
+  if #ids == 0 then return nil end
+  return ids[1]
+end
+
+function M:working_head()
+  return "@"
+end
+
 function M:working_parent()
   local ids = resolve_ids(self.cwd, "@-")
   if #ids ~= 1 then
